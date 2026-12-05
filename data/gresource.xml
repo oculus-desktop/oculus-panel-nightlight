@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/io/elementary/wingpanel/nightlight">
+  <gresource prefix="/com/oculusdesktop/wingpanel/nightlight">
     <file compressed="true" preprocess="xml-stripblanks">24/night-light.svg</file>
   </gresource>
   <gresource prefix="/org/elementary/wingpanel/icons">

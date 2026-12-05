@@ -40,7 +40,7 @@ public class Nightlight.Indicator : Wingpanel.Indicator {
 
     public override Gtk.Widget get_display_widget () {
         if (indicator_icon == null) {
-            indicator_icon = new NightlightIndicator.Symbol ("/io/elementary/wingpanel/nightlight/24/night-light.svg") {
+            indicator_icon = new NightlightIndicator.Symbol ("/com/oculusdesktop/wingpanel/nightlight/24/night-light.svg") {
                 pixel_size = 24
             };
 
