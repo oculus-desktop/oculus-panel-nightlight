@@ -33,12 +33,16 @@ config_file = configure_file(
     configuration: config_data
 )
 
-shared_module(
-    meson.project_name(),
+program_sources = files(
     'src/Indicator.vala',
     'src/Services/ColorInterface.vala',
     'src/Widgets/PopoverWidget.vala',
     'src/Widgets/Symbol.vala',
+)
+
+shared_module(
+    meson.project_name(),
+    program_sources,
     gresource,
     config_file,
     dependencies: [
@@ -54,3 +58,4 @@ shared_module(
 
 subdir('data')
 subdir('po')
+subdir('tests')

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The two keys of gnome-settings-daemon's schema that the panel reads, so the test needs no daemon installed -->
+<schemalist>
+  <schema id="org.gnome.settings-daemon.plugins.color" path="/org/gnome/settings-daemon/plugins/color/">
+    <key name="night-light-enabled" type="b"><default>true</default></key>
+    <key name="night-light-temperature" type="u"><default>2700</default></key>
+    <key name="night-light-schedule-automatic" type="b"><default>true</default></key>
+  </schema>
+</schemalist>
