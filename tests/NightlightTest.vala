@@ -1,5 +1,8 @@
 /* The indicator and its popover against a fake gnome-settings-daemon colour service */
 
+[CCode (cname = "g_assert_cmpint", cheader_filename = "glib.h")]
+extern void assert_cmpint64 (int64 n1, CompareOperator cmp, int64 n2);
+
 [DBus (name = "org.gnome.SettingsDaemon.Color")]
 public class FakeColor : Object {
     private bool _disabled = false;
@@ -47,7 +50,7 @@ FakeColor color;
 void wait_for (owned SourceFunc done) {
     var until = get_monotonic_time () + 5 * TimeSpan.SECOND;
     while (!done ()) {
-        assert (get_monotonic_time () < until);
+        assert_cmpint64 (get_monotonic_time (), CompareOperator.LT, until);
         if (!MainContext.default ().iteration (false)) {
             Thread.usleep (1000);
         }
@@ -70,27 +73,27 @@ Gtk.Widget? find (Gtk.Widget root, Type type) {
 void test_indicator_follows_the_daemon () {
     var indicator = new Nightlight.Indicator ();
     var icon = (NightlightIndicator.Symbol) indicator.get_display_widget ();
-    assert (indicator.get_display_widget () == icon);
+    assert_true (indicator.get_display_widget () == icon);
     // Once the proxy is there, the icon is shown because Night Light is running
     wait_for (() => indicator.visible);
-    assert (icon.state == "active");
-    assert (icon.tooltip_markup.has_prefix ("Night Light is on"));
+    assert_cmpstr (icon.state, CompareOperator.EQ, "active");
+    assert_true (icon.tooltip_markup.has_prefix ("Night Light is on"));
     var popover = indicator.get_widget ();
     var snooze = (Granite.SwitchModelButton) find (popover, typeof (Granite.SwitchModelButton));
     var scale = (Gtk.Scale) find (popover, typeof (Gtk.Scale));
-    assert (!snooze.active);
+    assert_false (snooze.active);
 
     color.change ("DisabledUntilTomorrow", true);
     wait_for (() => icon.state == "disabled");
-    assert (icon.tooltip_markup.has_prefix ("Night Light is snoozed"));
-    assert (snooze.active);
-    assert (!scale.get_parent ().sensitive);
+    assert_true (icon.tooltip_markup.has_prefix ("Night Light is snoozed"));
+    assert_true (snooze.active);
+    assert_false (scale.get_parent ().sensitive);
 
     // Turning snooze off in the popover reaches the daemon
     color.writes = 0;
     snooze.active = false;
     wait_for (() => color.writes == 1);
-    assert (!color.disabled_until_tomorrow);
+    assert_false (color.disabled_until_tomorrow);
     wait_for (() => icon.state == "active" && scale.get_parent ().sensitive);
 
     // As does a middle click
@@ -114,13 +117,13 @@ void test_popover_follows_settings () {
     var popover = new Nightlight.Widgets.PopoverWidget ();
     var snooze = (Granite.SwitchModelButton) find (popover, typeof (Granite.SwitchModelButton));
     var scale = (Gtk.Scale) find (popover, typeof (Gtk.Scale));
-    assert (scale.get_value () == 3000);
-    assert (snooze.description == "Disabled until sunrise");
+    assert_cmpfloat (scale.get_value (), CompareOperator.EQ, 3000);
+    assert_cmpstr (snooze.description, CompareOperator.EQ, "Disabled until sunrise");
 
     // Granite appends its description label again on every change after the first, which GTK reports
     var fatal = Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR);
     settings.set_boolean ("night-light-schedule-automatic", false);
-    assert (snooze.description == "Disabled until tomorrow");
+    assert_cmpstr (snooze.description, CompareOperator.EQ, "Disabled until tomorrow");
     Log.set_always_fatal (fatal);
 
     // Dragging is written once, after a pause, with where it ended
@@ -128,9 +131,9 @@ void test_popover_follows_settings () {
     settings.changed["night-light-temperature"].connect (() => writes++);
     scale.set_value (4000);
     scale.set_value (4500);
-    assert (settings.get_uint ("night-light-temperature") != 4500);
+    assert_cmpuint (settings.get_uint ("night-light-temperature"), CompareOperator.NE, 4500);
     wait_for (() => settings.get_uint ("night-light-temperature") == 4500);
-    assert (writes == 1);
+    assert_cmpint (writes, CompareOperator.EQ, 1);
 }
 
 public int main (string[] args) {
