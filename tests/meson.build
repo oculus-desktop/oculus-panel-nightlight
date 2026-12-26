@@ -15,9 +15,7 @@ nightlight_test = executable(
     build_by_default: false,
 )
 
-# A bus of its own, where the test stands in for gnome-settings-daemon
-dbus_run_session = find_program('dbus-run-session', required: false)
-if dbus_run_session.found()
-    test('nightlight', dbus_run_session, args: ['--', nightlight_test], timeout: 60,
-         env: ['SCHEMA_SOURCE=' + meson.current_source_dir()])
+# The test starts a bus of its own, where it stands in for gnome-settings-daemon
+if find_program('dbus-daemon', required: false).found()
+    test('nightlight', nightlight_test, timeout: 60, env: ['SCHEMA_SOURCE=' + meson.current_source_dir()])
 endif

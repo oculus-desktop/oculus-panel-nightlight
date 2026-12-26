@@ -24,6 +24,14 @@ public class FakeColor : Object {
         get { return _active; }
     }
 
+    /* Back to how the daemon starts out, telling whoever is listening */
+    [DBus (visible = false)]
+    public void reset () {
+        change ("DisabledUntilTomorrow", false);
+        change ("NightLightActive", true);
+        writes = 0;
+    }
+
     /* The daemon changing something by itself */
     [DBus (visible = false)]
     public void change (string property, bool value) {
@@ -136,6 +144,39 @@ void test_popover_follows_settings () {
     assert_cmpint (writes, CompareOperator.EQ, 1);
 }
 
+void reset_settings () {
+    var settings = new Settings ("org.gnome.settings-daemon.plugins.color");
+    // The popover of an earlier case still listens, and Granite reports a description that changes again (below)
+    var fatal = Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR);
+    foreach (var key in settings.settings_schema.list_keys ()) {
+        settings.reset (key);
+    }
+    Log.set_always_fatal (fatal);
+}
+
+// Long enough for signals to cross the bus
+void settle () {
+    var until = get_monotonic_time () + 100 * TimeSpan.MILLISECOND;
+    wait_for (() => get_monotonic_time () > until);
+}
+
+// Each case starts with the daemon and the settings as they were at first
+void set_up (void* fixture) {
+    reset_settings ();
+    color.reset ();
+    // The indicator's manager outlives the cases: let it hear the daemon
+    settle ();
+}
+
+void tear_down (void* fixture) {
+    foreach (unowned var window in Gtk.Window.list_toplevels ()) {
+        ((Gtk.Window) window).destroy ();
+    }
+    reset_settings ();
+    color.reset ();
+    settle ();
+}
+
 public int main (string[] args) {
     // The panel's schema, compiled where only this test looks
     string schemas;
@@ -153,9 +194,30 @@ public int main (string[] args) {
     Environment.set_variable ("GSETTINGS_BACKEND", "memory", true);
     Environment.set_variable ("GDK_DEBUG", "no-portals", true);
 
+    if (Environment.find_program_in_path ("dbus-daemon") == null) {
+        return 77;
+    }
+    /* A bus of the test's own, where the test stands in for gnome-settings-daemon. Up before GTK, and it unsets
+     * the display, so keep that */
+    var x11 = Environment.get_variable ("DISPLAY");
+    var wayland = Environment.get_variable ("WAYLAND_DISPLAY");
+    var bus = new TestDBus (TestDBusFlags.NONE);
+    // As any session bus has: Granite asks the settings portal for the accent colour, and logs a critical without one
+    bus.add_service_dir ("/usr/share/dbus-1/services");
+    bus.up ();
+    // The system bus is the test's bus too: the real one is never used
+    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", bus.get_bus_address (), true);
+    if (x11 != null) {
+        Environment.set_variable ("DISPLAY", x11, true);
+    }
+    if (wayland != null) {
+        Environment.set_variable ("WAYLAND_DISPLAY", wayland, true);
+    }
+
     Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
-    if (!Gtk.init_check () || Environment.get_variable ("DBUS_SESSION_BUS_ADDRESS") == null) {
+    if (!Gtk.init_check ()) {
+        bus.stop ();
         return 77;
     }
     Granite.init ();
@@ -172,7 +234,14 @@ public int main (string[] args) {
                   () => owned_name = true, () => error ("the name was lost"));
     wait_for (() => owned_name);
 
-    Test.add_func ("/nightlight/indicator", test_indicator_follows_the_daemon);
-    Test.add_func ("/nightlight/popover", test_popover_follows_settings);
-    return Test.run ();
+    var suite = new TestSuite ("nightlight");
+    suite.add (new TestCase ("indicator", set_up, (fixture) => test_indicator_follows_the_daemon (), tear_down));
+    suite.add (new TestCase ("popover", set_up, (fixture) => test_popover_follows_settings (), tear_down));
+    TestSuite.get_root ().add_suite ((owned) suite);
+    var status = Test.run ();
+    /* The private bus goes away with the test: that must not end it first */
+    color.connection.exit_on_close = false;
+    bus.stop ();
+    /* Releasing the bus would wait on the connections still held */
+    Process.exit (status);
 }
