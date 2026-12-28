@@ -18,10 +18,8 @@
  */
 
 [DBus (name="org.gnome.SettingsDaemon.Color")]
-public interface NightLight.ColorInterface : GLib.DBusProxy {
-    public abstract bool disabled_until_tomorrow { get; set; }
-    public abstract bool night_light_active { get; }
-}
+// Its properties are read from the proxy's cache and written by hand: generated accessors wait for the daemon
+public interface NightLight.ColorInterface : GLib.DBusProxy {}
 
 public class NightLight.Manager : Object {
     private NightLight.ColorInterface interface;
@@ -37,7 +35,7 @@ public class NightLight.Manager : Object {
 
             if (value != _snoozed) {
                 _snoozed = value;
-                interface.disabled_until_tomorrow = value;
+                write_snoozed.begin (value);
             }
         }
     }
@@ -48,7 +46,7 @@ public class NightLight.Manager : Object {
                 return false;
             }
 
-            return interface.night_light_active;
+            return cached ("NightLightActive");
         }
     }
 
@@ -67,10 +65,31 @@ public class NightLight.Manager : Object {
         init_interface.begin ();
     }
 
+    // False while unknown, as when the daemon is not running
+    private bool cached (string name) {
+        var value = interface.get_cached_property (name);
+        return value != null && value.get_boolean ();
+    }
+
+    // Calls on one connection arrive in the order made, so the last one holds
+    private async void write_snoozed (bool value) {
+        try {
+            yield interface.call (
+                "org.freedesktop.DBus.Properties.Set",
+                new Variant (
+                    "(ssv)", "org.gnome.SettingsDaemon.Color", "DisabledUntilTomorrow", new Variant.boolean (value)
+                ),
+                DBusCallFlags.NONE, -1, null
+            );
+        } catch (Error e) {
+            warning ("Could not snooze Night Light: %s", e.message);
+        }
+    }
+
     private async void init_interface () {
         try {
             interface = yield Bus.get_proxy (BusType.SESSION, "org.gnome.SettingsDaemon.Color", "/org/gnome/SettingsDaemon/Color", DBusProxyFlags.NONE);
-            _snoozed = interface.disabled_until_tomorrow;
+            _snoozed = cached ("DisabledUntilTomorrow");
             notify_property ("active");
             notify_property ("snoozed");
 

@@ -2,6 +2,7 @@
 nightlight_test = executable(
     'test-nightlight',
     'NightlightTest.vala',
+    'Stall.vala',
     program_sources,
     gresource,
     config_file,

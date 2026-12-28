@@ -11,10 +11,14 @@ public class FakeColor : Object {
     public DBusConnection connection;
     [DBus (visible = false)]
     public int writes = 0;
+    // How long a write takes to be answered, in milliseconds
+    [DBus (visible = false)]
+    public int delay = 0;
 
     public bool disabled_until_tomorrow {
         get { return _disabled; }
         set {
+            Thread.usleep (delay * 1000);
             _disabled = value;
             writes++;
         }
@@ -162,6 +166,7 @@ void settle () {
 
 // Each case starts with the daemon and the settings as they were at first
 void set_up (void* fixture) {
+    color.delay = 0;
     reset_settings ();
     color.reset ();
     // The indicator's manager outlives the cases: let it hear the daemon
@@ -177,7 +182,87 @@ void tear_down (void* fixture) {
     settle ();
 }
 
+// The daemon is another process: the fake answers from a thread of its own, as that would
+void serve (string address) {
+    var ready = new AsyncQueue<bool> ();
+    new Thread<void> ("daemon", () => {
+        var context = new MainContext ();
+        context.push_thread_default ();
+        try {
+            color.connection = new DBusConnection.for_address_sync (
+                address, DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+            );
+            color.connection.register_object ("/org/gnome/SettingsDaemon/Color", color);
+            own (true);
+        } catch (Error e) {
+            error (e.message);
+        }
+        ready.push (true);
+        new MainLoop (context).run ();
+    });
+    ready.pop ();
+}
+
+void own (bool owned_by_the_daemon) {
+    try {
+        color.connection.call_sync (
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            owned_by_the_daemon ? "RequestName" : "ReleaseName",
+            owned_by_the_daemon ? new Variant ("(su)", "org.gnome.SettingsDaemon.Color", 0)
+                                : new Variant ("(s)", "org.gnome.SettingsDaemon.Color"),
+            null, DBusCallFlags.NONE, -1
+        );
+    } catch (Error e) {
+        error (e.message);
+    }
+}
+
+void test_snoozing_does_not_wait_for_the_daemon () {
+    var manager = NightLight.Manager.get_instance ();
+    wait_for (() => manager.active);
+    color.delay = 300;
+    var stall = new Speed.Stall ();
+    manager.snoozed = true;
+    manager.snoozed = false;
+    manager.snoozed = true;
+    assert_cmpint64 (stall.finish (100), CompareOperator.LT, Speed.Stall.LIMIT_MS);
+    assert_true (manager.snoozed);
+    // Each reaches the daemon, in the order made
+    wait_for (() => color.writes == 3);
+    assert_true (color.disabled_until_tomorrow);
+}
+
+int asked = 0;
+
+// Without the daemon, what is not known is not asked for while something waits
+void test_a_missing_daemon_is_not_asked () {
+    var manager = NightLight.Manager.get_instance ();
+    wait_for (() => manager.active);
+    DBusConnection session;
+    try {
+        session = Bus.get_sync (BusType.SESSION);
+    } catch (IOError e) {
+        error (e.message);
+    }
+    own (false);
+    settle ();
+    var filter = session.add_filter ((connection, message, incoming) => {
+        if (!incoming && message.get_member () == "Get") {
+            AtomicInt.inc (ref asked);
+        }
+        return message;
+    });
+    assert_false (manager.active);
+    settle ();
+    session.remove_filter (filter);
+    assert_cmpint (AtomicInt.get (ref asked), CompareOperator.EQ, 0);
+    own (true);
+    wait_for (() => manager.active);
+}
+
 public int main (string[] args) {
+    // GIO's file system plugins would connect to the session bus, the real one, before the test's bus is up
+    Environment.set_variable ("GIO_USE_VFS", "local", true);
     // The panel's schema, compiled where only this test looks
     string schemas;
     try {
@@ -223,24 +308,28 @@ public int main (string[] args) {
     Granite.init ();
 
     color = new FakeColor ();
+    serve (bus.get_bus_address ());
+    // Kept: the indicator's proxy is on this connection, and it goes with the bus at the end
+    DBusConnection session;
     try {
-        color.connection = Bus.get_sync (BusType.SESSION);
-        color.connection.register_object ("/org/gnome/SettingsDaemon/Color", color);
-    } catch (Error e) {
+        session = Bus.get_sync (BusType.SESSION);
+    } catch (IOError e) {
         error (e.message);
     }
-    var owned_name = false;
-    Bus.own_name (BusType.SESSION, "org.gnome.SettingsDaemon.Color", BusNameOwnerFlags.NONE, null,
-                  () => owned_name = true, () => error ("the name was lost"));
-    wait_for (() => owned_name);
+    session.exit_on_close = false;
 
     var suite = new TestSuite ("nightlight");
     suite.add (new TestCase ("indicator", set_up, (fixture) => test_indicator_follows_the_daemon (), tear_down));
     suite.add (new TestCase ("popover", set_up, (fixture) => test_popover_follows_settings (), tear_down));
+    suite.add (new TestCase (
+        "speed-snooze", set_up, (fixture) => test_snoozing_does_not_wait_for_the_daemon (), tear_down
+    ));
+    suite.add (new TestCase (
+        "speed-no-daemon", set_up, (fixture) => test_a_missing_daemon_is_not_asked (), tear_down
+    ));
     TestSuite.get_root ().add_suite ((owned) suite);
     var status = Test.run ();
     /* The private bus goes away with the test: that must not end it first */
-    color.connection.exit_on_close = false;
     bus.stop ();
     /* Releasing the bus would wait on the connections still held */
     Process.exit (status);
