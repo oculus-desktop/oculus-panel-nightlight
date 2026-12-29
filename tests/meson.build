@@ -9,7 +9,7 @@ nightlight_test = executable(
     dependencies: [
         dependency('glib-2.0'),
         dependency('gobject-2.0'),
-        dependency('granite-7'),
+        dependency('granite-9'),
         dependency('gtk4', version: '>= 4.22'),
         wingpanel_dep,
     ],
